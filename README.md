@@ -47,13 +47,13 @@ picker that shows each one as a 3D rendering. It runs live at
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/desktop.png" width="100%" alt="A BMW S65 V8 revving at 5,665 rpm: tachometer, readouts, the 3D cutaway engine with banks A and B, the firing timeline, and the build sheet with the listening position, engine, aspiration and transmission controls">
+  <img src="docs/screenshots/desktop.png" width="100%" alt="A BMW S65 V8 revving at 5,531 rpm: tachometer, readouts, the 3D cutaway engine with banks A and B, the firing timeline, and the build sheet with the listening position, engine, aspiration and transmission controls">
 </p>
 
 <p align="center"><em>A BMW S65 cross-plane V8 revving, heard from behind the car. Each bank fires unevenly (270-180-90-180°), which is where a cross-plane V8's burble comes from.</em></p>
 
 <p align="center">
-  <img src="docs/screenshots/drive.png" width="100%" alt="A Porsche 911 GT3 at 8,048 rpm in second gear at 110 km/h, dark theme, with its spec line and sources shown under the engine settings">
+  <img src="docs/screenshots/drive.png" width="100%" alt="A Porsche 911 GT3 at 7,006 rpm in third gear at 131 km/h, dark theme, with its spec line and sources shown under the engine settings">
 </p>
 
 <p align="center"><em>A Porsche 911 GT3 accelerating in Drive, heard from the driver's seat, with its real specification and sources.</em></p>
