@@ -36,11 +36,21 @@ for (const [label, viewport, scheme] of [
   await page.keyboard.up("Space");
   // Every listening position applies without errors and shows its basis.
   const bases = [];
-  for (const id of ["front", "bay", "cabin", "dry", "rear"]) {
+  for (const id of ["front", "bay", "cabin", "dry", "roadside", "rear"]) {
     await page.click(`label[for="persp-${id}"]`);
     await page.waitForTimeout(150);
     bases.push(await page.$eval("#perspectiveNote .basis", el => el.textContent));
   }
+  // Roadside: on the dyno the car drives past at a steady speed; in free rev it parks beside you.
+  await page.click('label[for="persp-roadside"]');
+  await page.keyboard.press("2"); await page.waitForTimeout(1500);
+  const pass0 = await page.evaluate(() => window.engineState.passM);
+  await page.waitForTimeout(700);
+  const pass1 = await page.evaluate(() => window.engineState.passM);
+  await page.keyboard.press("1"); await page.waitForTimeout(900);
+  const parked = await page.evaluate(() => window.engineState.passM);
+  await page.click('label[for="persp-rear"]');
+  const flybyOk = pass1 !== pass0 && parked === 0;
   // A turbo boxer in Drive: pull away (automatic shifting), gain speed, then brake.
   // Through the picker, as a visitor would: open it, search, click the card.
   await page.click("#presetBtn");
@@ -94,11 +104,11 @@ for (const [label, viewport, scheme] of [
     worklet: window.isSecureContext && !!window.AudioWorkletNode,
     hidden: [...document.querySelectorAll("#turboSub,#scSub,#holdField")].map(e => getComputedStyle(e).display),
   }));
-  const ok = errors.length === 0 && !info.hScroll && bases.length === 5 && idle > 300 && revving > idle + 500 && /Too fast/.test(drive.toast) &&
+  const ok = flybyOk && errors.length === 0 && !info.hScroll && bases.length === 6 && idle > 300 && revving > idle + 500 && /Too fast/.test(drive.toast) &&
     real.driveDisabled && /Sources:/.test(real.spec) && real.picture > 0 && real.groups.length >= 5 && real.twoStrokeRpm > 2000 &&
     parseInt(drive.gear) >= 2 && drive.kmh > 60 && drive.braked < drive.kmh - 25 && parseFloat(drive.boost) > 0.3;
   if (!ok) failed = true;
-  console.log(`${ok ? "ok  " : "FAIL"} ${label}: idle ${idle} rpm, on throttle ${revving} rpm, state ${info.state}, order ${info.order}, hScroll ${info.hScroll}, worklet ${info.worklet}, bases ${bases.join("/")}, drive gear ${drive.gear} at ${drive.kmh} km/h, boost ${drive.boost}, braked to ${drive.braked} km/h, real presets ${JSON.stringify({ ...real, spec: real.spec.slice(0, 60) })}, toast "${drive.toast}" (before ${JSON.stringify(drive.before)} after ${JSON.stringify(drive.after)}), panels ${info.hidden}`);
+  console.log(`${ok ? "ok  " : "FAIL"} ${label}: idle ${idle} rpm, on throttle ${revving} rpm, state ${info.state}, order ${info.order}, hScroll ${info.hScroll}, worklet ${info.worklet}, bases ${bases.join("/")}, fly-by ${pass0}/${pass1}/${parked} m, drive gear ${drive.gear} at ${drive.kmh} km/h, boost ${drive.boost}, braked to ${drive.braked} km/h, real presets ${JSON.stringify({ ...real, spec: real.spec.slice(0, 60) })}, toast "${drive.toast}" (before ${JSON.stringify(drive.before)} after ${JSON.stringify(drive.after)}), panels ${info.hidden}`);
   for (const e of errors) console.log("     error:", e);
   await ctx.close();
 }

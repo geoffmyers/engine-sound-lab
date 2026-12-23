@@ -62,6 +62,9 @@ export function resolvePerspective(data, id) {
     sources: { exhaust: 1, intake: 1, mechanical: 1, induction: 1, drivetrain: 1, road: 1, ...V.sources },
     eqDb: V.eqDb || [], ground: V.ground || { delayMs: 3, gain: 0 },
     reverb: V.reverb || { mix: 0, rt60: 0 }, width: V.width ?? 1, level: V.level ?? 1,
+    // Where the intake is heard from: its open inlet, or the plenum and runner walls ("shell").
+    intakePath: V.intakePath || "inlet",
+    flyby: V.flyby || null,
   };
 }
 
@@ -156,13 +159,54 @@ function buildDrivetrain(data, s) {
     Tmax,
     Je: Tmax * s.inertia * 60 / (2 * Math.PI * 9000),
     clutchCapacity: D.clutchCapacityFactor * Tmax * (1 + boost),
+    driveline: { ...D.driveline, lashDeg: data.transmissions[s.transmission || "manual"].lashDeg ?? D.driveline.lashDeg, peakNm: Tmax * (1 + boost) },
   };
+}
+
+// The intake manifold (intake-manifold.js): where each cylinder's runner joins the plenum. A V or
+// flat engine's two banks share the plenum, so its junctions hold one runner from each; the
+// second bank sits half a bore further along, as its cylinders do on the crank.
+function intakeManifold(data, s, info) {
+  const W = data.physics.intakeWaves, M = data.intakes[s.intake].manifold;
+  if (!W?.enabled || !M) return null;
+  // Cylinder numbers run front to back within a bank.
+  const nodeOf = new Array(info.firing.length), perBank = {};
+  [...info.firing.keys()].sort((a, b) => info.firing[a][0] - info.firing[b][0]).forEach(i => {
+    const b = info.firing[i][2];
+    nodeOf[i] = (perBank[b] = (perBank[b] ?? -1) + 1) * info.banks + b;
+  });
+  const nodes = Math.max(...nodeOf) + 1;
+  const bore = Math.cbrt(4 * s.displacement / info.cylinders / 1000 / Math.PI); // square engine, m
+  const scale = bore / 0.088;                                               // 1 for a 0.5 L cylinder
+  return {
+    nodeOf, nodes,
+    nodeSpacingM: W.borePitch * bore / info.banks,
+    runnerM: info.firing.map(([cyl]) => M.runnerM * scale * (1 + W.runnerSpread * (hash01(cyl * 17 + 5) * 2 - 1))),
+    ductM: M.ductM,
+    runnerArea: 1, plenumArea: M.plenumArea, ductArea: M.ductArea * Math.sqrt(info.cylinders / 4),
+    plateResistance: M.plateResistance, tipHz: M.tipHz, radiationKneeHz: M.radiationKneeHz,
+    speedOfSound: W.speedOfSound, wallLossHz: W.wallLossHz, tipReflection: W.tipReflection,
+    valveReflection: W.valveReflection, valveAbsorption: W.valveAbsorption,
+    gain: W.gain * (M.gain ?? 1), roar: W.roar,
+  };
+}
+
+// The roadside pass for this vehicle: aircraft fly past higher and faster, and something with
+// neither wheels nor propeller (a chainsaw) stays beside you.
+function flybyFor(V, s) {
+  const f = V.flyby;
+  if (!f) return null;
+  const plane = !!s.propeller, still = s.vehicle === "none" && !plane;
+  return { ...f, lateralM: plane ? f.aircraftLateralM : f.lateralM, approachM: plane ? f.aircraftApproachM : f.approachM,
+    passMs: still ? 0 : (plane ? f.aircraftKmh : f.dynoKmh) / 3.6 };
 }
 
 export function buildConfig(data, s) {
   const info = layoutInfo(data, s.layout, s);
   const P = data.physics;
   const muffler = data.mufflers[s.muffler];
+  const perspective = resolvePerspective(data, s.perspective);
+  perspective.flyby = flybyFor(perspective, s);
   const intake = data.intakes[s.intake];
   const c = P.speedOfSoundExhaust;
   const cylVol = s.displacement / info.cylinders;
@@ -257,6 +301,7 @@ export function buildConfig(data, s) {
       rasp: muffler.rasp,
     },
     intake: { ...intake },
+    manifold: intakeManifold(data, s, info),
     mix: { ...data.defaults.mix, ...s.mix },
     cycleVariance: P.cycleVariance,
     loadUnevenness: P.loadUnevenness,
@@ -266,7 +311,9 @@ export function buildConfig(data, s) {
     pulseNoise: P.pulseNoise,
     pulseFlow: P.pulseFlow,
     coldStart: s.coldStart ? { ...P.coldStart } : null,
-    perspective: resolvePerspective(data, s.perspective),
+    afterfire: P.afterfire,
+    surge: P.surge,
+    perspective,
   };
 }
 

@@ -19,9 +19,9 @@ Everything is synthesized; there are no samples.
 | Headers | Each cylinder's pulse is delayed by its runner length: equal, unequal (the boxer rumble) or a log manifold. |
 | Banks and routing | Two-bank engines keep two exhaust streams: one collector, an X-pipe, or true dual (bank A left speaker, bank B right). This is why a cross-plane V8 burbles (each bank fires 90-180-270-180°) and a flat-plane V8 does not. |
 | Exhaust system | Turbine damping (more spool, more muffled), catalyst, a muffler chamber resonance, the tailpipe as a delay-line waveguide whose open end reflects inverted, the muffler's low-pass, then tailpipe radiation: a derivative of the flow that stops rising above the pipe's ka ≈ 1 knee, about 2 kHz (`physics.radiation`). |
-| Intake | Intake-stroke pulses ring the airbox's Helmholtz resonance, plus induction roar; individual throttle bodies are loud and raspy. |
-| Extras | Valve seating clicks (broadband metal impacts around 8 kHz), diesel combustion clatter, turbo whistle and hiss, blow-off valve (vented, recirculating, or compressor-surge flutter with none), supercharger whine at its lobe frequency (Roots, twin-screw) or impeller speed (centrifugal), starter motor. |
-| Physics | Throttle plate lag, idle air control, manifold load, torque curve, friction and pumping losses, flywheel inertia, hard-cut rev limiter, deceleration fuel cut with afterfire pops (scaled by their own mixer channel, `mix.pops`, before the exhaust path), turbo spool and lag, a six-speed gearbox with shifts at the limiter. |
+| Intake | At the inlet: intake-stroke pulses drive one runner per cylinder, and pressure waves run both ways through runners, plenum, throttle and inlet duct (`intake-manifold.js`, `physics.intakeWaves`). The runners join the plenum at different distances from the throttle, so cylinders sound different and couple to each other. In the engine bay and cabin, which hear the plenum's walls: the pulses ring the airbox's Helmholtz resonance, plus roar (`intakePath: "shell"`). |
+| Extras | Valve seating clicks (broadband metal impacts around 8 kHz), diesel combustion clatter, turbo whistle and hiss, blow-off valve (vented, recirculating, or, with none, compressor surge: Greitzer's two-equation model, whose limit cycle is the flutter, `compressor-surge.js`), supercharger whine at its lobe frequency (Roots, twin-screw) or impeller speed (centrifugal), starter motor. |
+| Physics | Throttle plate lag, idle air control, manifold load, torque curve, friction and pumping losses, flywheel inertia, hard-cut rev limiter, deceleration fuel cut with afterfire pops (each pipe collects the fuel of missed sparks, and it lights only in a hot exhaust, in bursts of one to four cracks, `physics.afterfire`; scaled by their own mixer channel, `mix.pops`, before the exhaust path), turbo spool and lag, a six-speed gearbox with shifts at the limiter. |
 
 All layout, hardware, gearing, scenario and preset numbers live in `engine-data.json`; the
 code holds none of its own.
@@ -113,7 +113,7 @@ shifts.
 
 **Drive** mode puts the engine in a vehicle (`drivetrain.js`; data under `drivetrain`,
 `transmissions` and `gearCuts` in `engine-data.json`). Engine and car are coupled through a
-clutch that slips or locks: locked, engine and car move as one inertia; slipping, the
+clutch that slips or locks: locked, engine and gearbox input move as one inertia; slipping, the
 clutch passes at most its capacity. The car has mass, aerodynamic drag, rolling resistance
 and brakes. Five vehicles: the E9x M3 (its real six-speed ratios and final drive), a
 single-seater race car, a sport bike, a cruiser and a dirt bike; the motorcycle presets use
@@ -140,7 +140,9 @@ constant tooth sum), so the whine steps UP in pitch on each upshift even as the 
 and a car box's direct-drive gear (1.000) has no loaded pair at all. **Straight-cut** gears
 whine loudly with strong harmonics; **helical** gears are about 20 dB quieter and nearly
 pure. Unloaded gears rattle on each firing (neutral at idle, coasting), straight-cut far
-more. Torque reversals shunt the driveline. Road and wind noise grow with speed. All of it
+more. Between gearbox and wheels the shafts are a damped spring with free play (`drivetrain.driveline`): a
+torque reversal closes the play with a clunk as hard as the parts meet, then the car rocks at 2-3 Hz
+in 1st and faster in higher gears. Road and wind noise grow with speed. All of it
 goes through the listening position (strongest in the driver's seat).
 
 ## Listening positions and calibration against a real engine
@@ -204,6 +206,18 @@ to 0.5-6 dB, in the bay to -3 to +3 dB and in the cabin to -5 to +2 dB. The cost
 The idle refit, which matches the real S65 better, gave those two positions brighter tilts. `scripts/block-rate-check.mjs` found
 no artefact from the levels set once per 128-sample block.
 
+A fourth round (2026-12-23) followed two more synthesizers, `firing-order` and `revving`
+([review](docs/2026-11-16-related-projects-review.md#december-2026-firing-order-and-revving)). The
+**wave intake** replaced the filter intake at the inlet, judged by two references:
+
+- **GT7 under load** (156 loops): the orders below firing, 6-7 dB too smooth above 40% of the rev
+  limit, are now within 3 dB. 2-4 kHz came down 1-2.5 dB, mostly because the block noise and
+  exhaust weights at the intake were reset; it is still 5-7 dB high below 70%.
+- **The real S65 idling:** the intake position's residual fell from 5.4 to 2.4 dB.
+
+Pipe sizes are typical values, not fitted: a search over half of the GT7-matched cars made the other
+half worse. The **roadside** position has no recording behind it.
+
 Each time, the measured positions were re-fitted to the S65 recordings
 (`scripts/fit-perspectives.py`), so the idle still matches the real car. The comparison
 tooling reads game data, so it is not part of this repository.
@@ -234,6 +248,9 @@ python3 scripts/analyze-recording.py out.json --cylinders 8 --rpm 650:950 \
 | `lib/three/` | three.js r170 and two of its add-ons, vendored (MIT). |
 | `engine-dsp.js` | The DSP and engine physics. Plain JS, no Web Audio, so it also runs under Node. |
 | `drivetrain.js` | Clutch, gearbox, vehicle, brakes, shift sequencing, and gear, shift, road and wind sounds. |
+| `intake-manifold.js` | Two-way pressure waves through runners, plenum, throttle and inlet duct. |
+| `compressor-surge.js` | Compressor surge: the flutter of a turbo with no blow-off valve. |
+| `flyby.js` | The roadside position: propagation delay, Doppler shift, distance, air absorption and road reflection of a passing car. |
 | `dsp-util.js` | Filters, delay line and random numbers shared by the engine and the drivetrain. |
 | `engine-worklet.js` | AudioWorklet wrapper. Without AudioWorklet (an insecure origin, an old browser) the page runs the same DSP through a ScriptProcessorNode. |
 | `engine-config.js` | Resolves settings and `engine-data.json` into the DSP's numbers; layout analysis (firing order, intervals per bank, firing frequency). |
@@ -248,7 +265,7 @@ python3 scripts/analyze-recording.py out.json --cylinders 8 --rpm 650:950 \
 ## Tests
 
 ```bash
-npm run check                        # every preset through the DSP, then the calibration checks
+npm run check                        # every preset through the DSP, then the calibration checks (~45 s)
 node tests/dsp-check.mjs tests/out   # the DSP checks, also writing idle / blips / pull WAVs
 
 # Page smoke test against a Chromium started with --remote-debugging-port=9222. AudioWorklet
@@ -273,5 +290,8 @@ The drivetrain checks: a pull reaches 4th and 120 km/h then brakes to a stop wit
 automatic downshifts and no stall; straight-cut is at least 10 dB louder than helical; the
 whine stands at the predicted mesh frequency; an over-revving downshift is refused; the
 sequential and dual-clutch boxes complete the run; manual shifting stays in neutral until
-asked. `smoke` cold-starts the engine, revs it, tries every listening position, pulls a
+asked; a snapped throttle rings the shafts at 1.5-8 Hz, faster in 3rd than 1st. Also: every
+preset's intake pipes let a pulse die away; the fly-by's pitch is within 1% of theory; flutter
+slows down and is slower for a large turbo; a cold exhaust never pops. The checks are shared out
+over worker threads (`--jobs N`). `smoke` cold-starts the engine, revs it, tries every listening position, pulls a
 turbo boxer away and through the gears, brakes, and checks a refused downshift's message.

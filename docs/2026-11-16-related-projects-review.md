@@ -271,3 +271,30 @@ Still open:
 
 Every number here is a comparison with game recordings or one car's idle. A recording of the
 S65 under load is still the missing reference.
+
+## December 2026: firing-order and revving
+
+Two newer projects were read on 2026-12-23. `firing-order` was also built, run and scored.
+
+| Project | Licence | What it is |
+|---|---|---|
+| [Meenic/firing-order](https://github.com/Meenic/firing-order) | MIT | C++ gas-exchange synth: cylinders feed two-way exhaust pipes and one shared plenum; clutch and sprung driveline; pops that need fuel and heat |
+| [keir.is/revving](https://keir.is/revving) | none stated | Browser synth with a drive-past, driveline play, surge flutter and clustered pops. Ideas only: no code or data was used |
+
+**Measured, `firing-order`'s intake is not better than what we had.** Ten matched engines were held
+at GT7's speeds (`score-firing-order.py` in the Gran Turismo scoring folder). Its orders below firing
+came out 13-25 dB too smooth. Its raw output, with no listening position applied, was also 5-21 dB
+high at 2-4 kHz. The reason is structural: one lumped plenum with equal runners makes every cylinder
+look the same from the inlet. So the idea was kept (waves that couple the cylinders) and the plenum
+given a length.
+
+| Idea | Result |
+|---|---|
+| Two-way intake waves | In, at the inlet. Orders below firing against GT7: from -6.3 / -6.9 dB (40-70% / over 70% of the limit) to +2.6 / -1.7. Real S65 idle residual: 5.4 to 2.4 dB. In the engine bay it scored worse, so bay and cabin keep the filter. |
+| Driveline spring and play | In, written from the physics. A snapped throttle overshoots the settled torque about 1.7 times and rings at 2.4 Hz in 1st, 5.2 Hz in 3rd. Stiffness, play and damping are estimates. |
+| Drive-past | In, as the Roadside position and a scripted run. Pitch matches theory within 1%. |
+| Surge flutter | In: Greitzer's model with Moore and Greitzer's compressor curve. 19 falling to 9 Hz for a small turbo, 10 to 5 for a large one. Rates are estimates. |
+| Pops from fuel and heat | In. They cluster, and a cold engine makes none. Amounts are estimates. |
+
+Still open: 2-4 kHz at the intake is 5-7 dB above GT7 below 70% of the limit, and the estimates above
+need recordings.

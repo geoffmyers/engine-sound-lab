@@ -3,10 +3,13 @@
 //
 // Physics, in engine-equivalent units (rad/s at the crank, N·m at the crank):
 //   engine   Je·dωe/dt = Te − Tc
-//   vehicle   m·dv/dt  = Tc·R/r − drag − rolling − brake          (R = gear × final drive)
+//   input     Ji·dωi/dt = Tc − Ts            (clutch disc and gearbox input shaft)
+//   shafts    Ts = k·(twist beyond the play) + damping: a spring with backlash, so a sudden
+//             throttle clunks through the play and then rocks the car (driveline shuffle)
+//   vehicle   m·dv/dt  = Ts·R/r − drag − rolling − brake          (R = gear × final drive)
 //   clutch    Tc = capacity·engagement·clamp(slip / 6 rad/s, −1, 1); it LOCKS when fully
-//             engaged with no slip, and then engine and car move as one inertia
-//             Je + m(r/R)², unlocking if the torque needed exceeds the clutch's capacity.
+//             engaged with no slip, and then engine and input shaft move as one
+//             inertia, unlocking if the torque needed exceeds the clutch's capacity.
 //
 // Sound, all driven by that state:
 //   gear whine at (input-shaft revs) × (mesh events per rev) for the loaded pair, the
@@ -14,7 +17,7 @@
 //   in harmonics, helical ~20 dB quieter and nearly pure; the direct-drive gear has no
 //   loaded mesh at all. Gear rattle when the gears spin unloaded (neutral at idle, coasting).
 //   Shift sounds: shifter clicks, synchro whirr (pitch follows the shaft being synchronised),
-//   engagement clunk, dog-ring clack, driveline shunt when torque reverses. Road and wind.
+//   engagement clunk, dog-ring clack, driveline shunt each time the play closes. Road and wind.
 import { TAU, clamp, Biquad } from "./dsp-util.js";
 
 const RPM = 60 / TAU; // rad/s -> rpm
@@ -36,8 +39,9 @@ export class Drivetrain {
 
   reset() {
     this.gear = 0; this.v = 0; this.c = 1; this.cTarget = 1; this.cRate = 4; this.locked = false;
-    this.shift = null; this.wi = 0; this.Tc = 0; this.lastTc = 0; this.brake = 0; this.refused = null;
+    this.shift = null; this.wi = 0; this.Tc = 0; this.brake = 0; this.refused = null;
     this.dogCap = 1; this.dogCapT = 0; this.cut = false; this.launchArmed = false;
+    this.twist = 0; this.Ts = 0; this.touch = false; this.lastGear = 0; // shafts: wind-up (rad at the input), torque
   }
 
   configure(d) {
@@ -203,66 +207,83 @@ export class Drivetrain {
   // ---- physics, after the engine has its torque ------------------------------------
   // Te: engine net torque at the crank (N·m). Returns the new engine rpm.
   integrate(dt, Te, rpm) {
-    const d = this.d, V = d.vehicle, m = V.massKg, r = V.wheelRadiusM, Je = d.Je;
+    const d = this.d, V = d.vehicle, m = V.massKg, r = V.wheelRadiusM, Je = d.Je, S = d.driveline;
     let we = rpm / RPM;
-    const sub = 4, h = dt / sub;
-    const Tc0 = this.Tc;
+    if (this.gear !== this.lastGear) {
+      // A new gear meets the shafts unwound, turning with the wheels.
+      this.lastGear = this.gear; this.twist = 0; this.Ts = 0; this.locked = false;
+      if (this.gear > 0) this.wi = this.wheelW(this.gear);
+    }
+    const g = this.gear, R = this.ratio(g), Ji = S.inputInertia * Je;
+    // Shaft stiffness and play seen from the gearbox input.
+    const k = g > 0 ? S.peakNm * this.ratio(1) / (S.twistAtPeakDeg / 360 * TAU) / (R * R) : 0;
+    const half = S.lashDeg / 360 * TAU * R / 2, Jcar = g > 0 ? m * (r / R) * (r / R) : 0;
+    const wn = g > 0 ? Math.sqrt(k * (1 / Ji + 1 / Jcar)) : 0;
+    const sub = Math.max(4, Math.ceil(dt * wn / 0.2), Math.ceil(dt / 0.0008)), h = dt / sub;
     for (let s = 0; s < sub; s++) {
       const v = this.v;
       const moving = v > 0.01;
       const Fres = (moving ? 0.6 * V.cdA * v * v + V.crr * m * 9.81 : 0) + (moving ? this.brake * m * V.brakeDecel : 0);
-      const g = this.gear, R = this.ratio(g);
-      // What reaches the road is limited only by the clutch. The tyres have full traction (a
-      // deliberate simplification): no wheelspin, no wheelies, every newton the clutch passes
-      // moves the car.
-      const cap = d.clutchCapacity * this.c * this.dogCap;
-      if (g === 0 || this.c <= 0.001) {
-        this.locked = false; this.Tc = 0;
+      if (g === 0) {
+        this.locked = false; this.Tc = 0; this.Ts = 0;
         we = Math.max(0, we + Te / Je * h);
         this.v = Math.max(0, v - Fres / m * h);
         continue;
       }
-      if (this.locked) {
-        const Jeq = Je + m * (r / R) * (r / R);
-        const dw = (Te - Fres * r / R) / Jeq;
-        const Tc = Te - Je * dw;
-        if (Math.abs(Tc) <= cap * 1.02 && this.c >= 0.98) {
-          we = Math.max(0, we + dw * h);
-          this.v = we / R * r; this.Tc = Tc;
-          continue;
+      // Shafts: nothing while the play is being taken up, a damped spring beyond it.
+      const past = Math.abs(this.twist) - half, rel = this.wi - v / r * R;
+      const J1 = this.locked ? Je + Ji : Ji, Jr = J1 * Jcar / (J1 + Jcar);
+      let Ts = 0;
+      if (past > 0) {
+        const side = Math.sign(this.twist);
+        Ts = k * past * side + 2 * S.dampingRatio * Math.sqrt(k * Jr) * rel;
+        if (Ts * side < 0) Ts = 0;                    // teeth push, they never pull
+        if (!this.touch) {                            // the play has just closed: a clunk
+          this.touch = true;
+          const hit = Math.abs(rel) * Math.sqrt(k * Jr) / S.peakNm;
+          if (hit > 0.04) this.voice("shunt", S.lashLevel * Math.min(1.2, hit));
         }
-        this.locked = false;
+      } else this.touch = false;
+      this.Ts = Ts;
+      // What reaches the road is limited only by the clutch. The tyres have full traction (a
+      // deliberate simplification): no wheelspin, no wheelies, every newton the shafts carry
+      // moves the car.
+      const cap = d.clutchCapacity * this.c * this.dogCap;
+      if (this.locked) {
+        const dw = (Te - Ts) / (Je + Ji), Tc = Te - Je * dw;
+        if (Math.abs(Tc) <= cap * 1.02 && this.c >= 0.98) {
+          we = this.wi = Math.max(0, we + dw * h); this.Tc = Tc;
+        } else this.locked = false;
       }
-      const slip = we - v / r * R;
-      const Tc = cap * clamp(slip / 6, -1, 1);
-      we = Math.max(0, we + (Te - Tc) / Je * h);
-      this.v = Math.max(0, v + (Tc * R / r - Fres) / m * h);
-      this.Tc = Tc;
-      if (this.c >= 0.98 && Math.abs(we - this.v / r * R) < 2) this.locked = true;
+      if (!this.locked) {
+        // Friction grows with slip up to its limit, solved for the end of the step: the light
+        // input shaft would overshoot otherwise.
+        const e1 = we + Te / Je * h, i1 = this.wi - Ts / Ji * h;
+        const Tc = cap * clamp((e1 - i1) / (6 + cap * h * (1 / Je + 1 / Ji)), -1, 1);
+        we = Math.max(0, e1 - Tc / Je * h); this.wi = Math.max(0, i1 + Tc / Ji * h);
+        this.Tc = Tc;
+        if (this.c >= 0.98 && Math.abs(we - this.wi) < 2) { this.locked = true; we = this.wi = (Je * we + Ji * this.wi) / (Je + Ji); }
+      }
+      this.v = Math.max(0, v + (Ts * R / r - Fres) / m * h);
+      this.twist += (this.wi - this.v / r * R) * h;
     }
-    // Driveline shunt: torque through the gears reverses sharply (on/off throttle, a shift).
-    if (this.gear > 0 && Math.sign(this.Tc) !== Math.sign(Tc0) && Math.abs(this.Tc - Tc0) > 0.2 * d.Tmax) {
-      this.voice("shunt", Math.min(1, Math.abs(this.Tc - Tc0) / d.Tmax) * 0.6);
-    }
-    // The input shaft (clutch disc and gearbox input): tied to the wheels in gear, to the
-    // engine in neutral with the clutch in, else spinning down. Synchro shifts set it directly.
-    if (!(this.shift && this.shift.stage === 2)) {
-      if (this.gear > 0) this.wi = this.wheelW(this.gear);
-      else if (this.c > 0.3) this.wi = we;
-      else this.wi *= Math.exp(-dt / 1.5);
+    // The input shaft in neutral: tied to the engine with the clutch in, else spinning down.
+    // Synchro shifts set it directly.
+    if (g === 0 && !(this.shift && this.shift.stage === 2)) {
+      if (this.c > 0.3) this.wi = we; else this.wi *= Math.exp(-dt / 1.5);
     }
     return we * RPM;
   }
 
   // Free-rev mode: no car, gearbox in neutral, clutch engaged.
-  followEngine(rpm) { this.gear = 0; this.v = 0; this.c = 1; this.cTarget = 1; this.Tc = 0; this.shift = null; this.wi = rpm / RPM; }
+  followEngine(rpm) { this.gear = 0; this.v = 0; this.c = 1; this.cTarget = 1; this.Tc = 0; this.Ts = 0; this.shift = null; this.wi = rpm / RPM; }
 
   // A firing event: unloaded gears rattle against their backlash when the crank speed jerks.
   // gain scales the rattle with the engine's own pulses (EngineDSP.speedGain).
   onFiring(rpm, redline, gain = 1) {
     const d = this.d;
     if (this.wi < 20 || this.c < 0.5) return;
-    const unloaded = clamp(1 - Math.abs(this.Tc) / (0.06 * d.Tmax), 0, 1);
+    const unloaded = clamp(1 - Math.abs(this.Ts) / (0.06 * d.Tmax), 0, 1);
     const lowRev = clamp(1 - rpm / (0.5 * redline), 0, 1);
     const p = unloaded * lowRev;
     if (p > 0.02 && this.rng.unit() < 0.7) this.voice("rattle", d.gearCut.rattle * gain * p * (0.5 + this.rng.unit()));
@@ -273,9 +294,9 @@ export class Drivetrain {
     const d = this.d, gc = d.gearCut, gb = d.gearbox, sr = this.sr;
     const g = this.gear, shaftHz = this.wi / TAU;
     const loaded = g > 0 && this.c > 0.5;
-    const load = loaded ? 0.25 + Math.min(1.5, Math.abs(this.Tc) / d.Tmax) : 0.1;
+    const load = loaded ? 0.25 + Math.min(1.5, Math.abs(this.Ts) / d.Tmax) : 0.1;
     const speed = Math.min(1.3, this.wi / 600);
-    const coast = this.Tc < 0 ? 0.8 : 1;
+    const coast = this.Ts < 0 ? 0.8 : 1;
     const direct = g > 0 && this.mesh[g - 1] === 0;
     this.fGear = g > 0 ? shaftHz * this.mesh[g - 1] : 0;
     this.fHead = shaftHz * gb.headMeshPerRev;
@@ -284,7 +305,7 @@ export class Drivetrain {
     this.aHead = gb.headMeshPerRev > 0 ? gc.whine * 0.6 * (direct ? 0.1 : load) * speed * coast : 0;
     const wheel = this.v / d.vehicle.wheelRadiusM;
     this.fDiff = wheel * d.finalDrive / TAU * gb.pinionTeeth;
-    this.aDiff = gb.pinionTeeth <= 0 ? 0 : d.diffLevel * (0.3 + Math.min(1, Math.abs(this.Tc) / d.Tmax)) * Math.min(1, this.v / 40);
+    this.aDiff = gb.pinionTeeth <= 0 ? 0 : d.diffLevel * (0.3 + Math.min(1, Math.abs(this.Ts) / d.Tmax)) * Math.min(1, this.v / 40);
     this.aRoad = d.roadLevel * Math.pow(this.v / 30, 1.3);
     this.aWind = d.windLevel * Math.pow(this.v / 40, 2.5);
     this.aBrake = 0.012 * this.brake * Math.min(1, this.v / 8);
@@ -354,6 +375,6 @@ export class Drivetrain {
 
   snapshot() {
     const refused = this.refused; this.refused = null;
-    return { gear: this.gear, speedKmh: this.v * 3.6, clutch: this.c, shifting: !!this.shift, brake: this.brake, refused };
+    return { gear: this.gear, speedKmh: this.v * 3.6, clutch: this.c, shifting: !!this.shift, brake: this.brake, refused, shaftTorque: this.d ? this.Ts / this.d.driveline.peakNm : 0 };
   }
 }

@@ -940,6 +940,55 @@
    "rampSec": 5,
    "extraVariance": 0.07,
    "_source": "STE-035 (BMW S65 cold start, rear exhaust): idle eases from 1,214 rpm to the warm 786 over ~60 s; the exhaust stays ~9 dB louder at the same rpm until ~79 s, then falls within ~6 s as catalyst heating ends; cycle CV 0.21 cold against 0.14 warm."
+  },
+  "intakeWaves": {
+   "enabled": true,
+   "borePitch": 1.15,
+   "runnerSpread": 0.05,
+   "speedOfSound": 350,
+   "wallLossHz": 2500,
+   "tipReflection": 0.9,
+   "valveReflection": 0.95,
+   "valveAbsorption": 0.6,
+   "gain": 0.05,
+   "roar": 0.3,
+   "_source": "intake-manifold.js. Pipe sizes are typical production values, not fitted: searching them against half of the GT7-matched cars made the other half worse. Against GT7's intake recordings (156 loops) the model removes about half of the bias in the orders below firing that the filter intake had. Heard at the inlet only; an engine bay or cabin hears the plenum walls (perspectives[].intakePath \"shell\"), where every cylinder counts alike and the filter model fits better. borePitch: cylinder spacing in bores. wallLossHz: how fast the pipes dull a wave. gain matches the filter intake's loudness. Against the real S65's idle at the intake, the refitted position's residual fell from 5.4 to 2.4 dB."
+  },
+  "afterfire": {
+   "heatUpSec": 6,
+   "heatDownSec": 12,
+   "idleHeat": 0.25,
+   "heatFrom": 0.1,
+   "heatFull": 0.5,
+   "filmSec": 0.25,
+   "filmPerFiring": 0.5,
+   "limiterPerFiring": 0.6,
+   "ignCutPerFiring": 1.0,
+   "fuelMax": 4,
+   "fuelLeakSec": 0.4,
+   "fuelRef": 1.5,
+   "baseChance": 0.35,
+   "litChance": 0.9,
+   "litSec": 0.12,
+   "burnt": 0.65,
+   "maxCracks": 4,
+   "spreadMs": [
+    4,
+    25
+   ],
+   "_note": "Pops need fuel and heat. Fuel collects in each pipe while cylinders miss their spark: the wall film a lift leaves behind (gone in about filmSec), a limiter cut, or an ignition-cut shift (a full charge). Heat follows load and speed over seconds. A pop burns most of the fuel in one to maxCracks cracks and keeps the pipe lit for litSec, so pops come in bursts. Times and amounts are estimates, not measurements."
+  },
+  "surge": {
+   "smallHz": 26,
+   "largeHz": 13,
+   "rateFloor": 0.3,
+   "greitzerB": 1.2,
+   "leak": 0.06,
+   "forward": 0.12,
+   "level": 2.2,
+   "endSpeed": 0.15,
+   "endThrottle": 0.3,
+   "_note": "compressor-surge.js. smallHz and largeHz set the pipe's natural rate for the smallest and largest turbo; rateFloor is how much of it is left as the wheel stops. Estimates from how flutter sounds, not measurements."
   }
  },
  "drivetrain": {
@@ -2454,7 +2503,15 @@
    }
   },
   "_grip": "Tyre grip mu: road tyres about 1.0; race slicks about 1.7 before downforce; a motorcycle about 1.0 (the wheelie and traction limit is near 1 g); a Top Fuel dragster's tyres and track prep about 4.",
-  "_traction": "Grip comes from the driven axle: its static share of the weight plus load transfer (CG height over wheelbase times acceleration in g); all-wheel drive uses all of it; a rear-driven bike is also limited by the front wheel lifting."
+  "_traction": "Grip comes from the driven axle: its static share of the weight plus load transfer (CG height over wheelbase times acceleration in g); all-wheel drive uses all of it; a rear-driven bike is also limited by the front wheel lifting.",
+  "driveline": {
+   "twistAtPeakDeg": 25,
+   "lashDeg": 1.5,
+   "dampingRatio": 0.12,
+   "inputInertia": 0.08,
+   "lashLevel": 0.5,
+   "_note": "The shafts between gearbox and wheels are a spring with play in it. twistAtPeakDeg: how far they wind up, measured at the wheels, under peak torque in 1st (an M3-sized car: about 14 kN·m/rad, a 2-3 Hz surge in 1st, faster in higher gears). lashDeg: free play at the wheels; a transmission can give its own. inputInertia: clutch disc and gearbox input, as a fraction of the engine's inertia."
+  }
  },
  "autoShift": {
   "_about": "Automatic shifting, racing style: up at the limiter under throttle; down as soon as the lower gear would not over-rev, whenever the driver is off the throttle or braking. (Under throttle a downshift would undo the upshift just made and oscillate.)",
@@ -2478,7 +2535,8 @@
    "kind": "sequential",
    "cut": 0.06,
    "blip": 0.14,
-   "launch": 0.6
+   "launch": 0.6,
+   "lashDeg": 2.5
   },
   "dct": {
    "label": "Dual-clutch",
@@ -2486,7 +2544,8 @@
    "cut": 0.05,
    "blip": 0.16,
    "handover": 0.12,
-   "launch": 0.5
+   "launch": 0.5,
+   "lashDeg": 1.0
   }
  },
  "gearCuts": {
@@ -2533,11 +2592,11 @@
     0.0,
     0.0,
     0.5,
-    0.9,
-    1.4,
-    1.8,
-    2.3,
-    2.7
+    1.1,
+    1.6,
+    2.1,
+    2.7,
+    3.2
    ],
    "ground": {
     "delayMs": 2.4,
@@ -2549,21 +2608,21 @@
     "dampHz": 3500
    },
    "width": 0.8,
-   "level": 0.84
+   "level": 0.86
   },
   "front": {
    "label": "In front, at the intake",
    "basis": "measured",
    "note": "Fitted to a recording made at a BMW S65's front intake.",
-   "_source": "Octave EQ fitted to STE-036 (H4n at the front intake of the S65), warm idle 52-75 s. Level is matched to the rear at full throttle; in the recordings this position was 16 dB quieter than the rear at warm idle (same recorder, gain assumed unchanged).",
+   "_source": "Octave EQ fitted to STE-036 (H4n at the front intake of the S65), warm idle 52-75 s. Level is matched to the rear at full throttle; in the recordings this position was 16 dB quieter than the rear at warm idle (same recorder, gain assumed unchanged). The exhaust and block weights were reset on 2026-12-23 with the wave intake: at the old 0.35 the block noise put 2-4 kHz 4-9 dB over GT7's intake recordings.",
    "sources": {
-    "exhaust": 0.3,
+    "exhaust": 0.5,
     "intake": 1.0,
     "mechanical": 0.6,
     "induction": 1.0,
     "drivetrain": 0.4,
     "road": 0.5,
-    "block": 0.35,
+    "block": 0.15,
     "blower": 11.6
    },
    "eqDb": [
@@ -2571,12 +2630,12 @@
     -0.0,
     -0.0,
     -0.0,
-    -2.1,
-    -4.3,
-    -6.4,
-    -8.6,
-    -10.7,
-    -12.9
+    -0.7,
+    -1.5,
+    -2.2,
+    -2.9,
+    -3.6,
+    -4.4
    ],
    "ground": {
     "delayMs": 2.4,
@@ -2588,7 +2647,7 @@
     "dampHz": 3500
    },
    "width": 0.6,
-   "level": 0.55
+   "level": 0.35
   },
   "bay": {
    "label": "Engine bay, hood open",
@@ -2627,7 +2686,8 @@
     "dampHz": 5000
    },
    "width": 0.5,
-   "level": 0.66
+   "level": 0.7,
+   "intakePath": "shell"
   },
   "cabin": {
    "label": "Driver's seat",
@@ -2666,7 +2726,8 @@
     "dampHz": 2500
    },
    "width": 0.25,
-   "level": 1.79
+   "level": 1.92,
+   "intakePath": "shell"
   },
   "dry": {
    "label": "Dry model (no listener)",
@@ -2703,6 +2764,62 @@
    },
    "width": 1.0,
    "level": 1.0
+  },
+  "roadside": {
+   "label": "Roadside, driving past",
+   "basis": "estimated",
+   "note": "Drive: the car passes you again and again. Dyno hold: it passes at a steady speed. Free rev: it is parked beside you.",
+   "_source": "Geometry and air absorption (flyby.js), no recording. exhaustAhead and engineBehind: how much of each still reaches you from the wrong side of the car. airHzM / distance is the corner of the air-absorption filter, near ISO 9613-1 at 20 °C and 50% humidity.",
+   "sources": {
+    "exhaust": 1.0,
+    "intake": 0.6,
+    "mechanical": 0.4,
+    "induction": 0.8,
+    "drivetrain": 0.5,
+    "road": 1.0,
+    "block": 0.1,
+    "blower": 4.0
+   },
+   "eqDb": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "ground": {
+    "delayMs": 2.4,
+    "gain": 0
+   },
+   "reverb": {
+    "mix": 0.06,
+    "rt60": 0.6,
+    "dampHz": 3500
+   },
+   "width": 0,
+   "level": 1.0,
+   "flyby": {
+    "lateralM": 7.5,
+    "approachM": 200,
+    "startM": 25,
+    "dynoKmh": 120,
+    "aircraftKmh": 300,
+    "aircraftLateralM": 60,
+    "aircraftApproachM": 600,
+    "exhaustAhead": 0.35,
+    "engineBehind": 0.15,
+    "shadowHz": 1500,
+    "airHzM": 600000,
+    "sourceHeightM": 0.4,
+    "listenerHeightM": 1.6,
+    "roadReflection": 0.6,
+    "roadHz": 4000
+   }
   }
  },
  "mufflers": {
@@ -2786,7 +2903,17 @@
    "roarHz": 650,
    "roarQ": 1.2,
    "gain": 0.35,
-   "rasp": 0.1
+   "rasp": 0.1,
+   "manifold": {
+    "runnerM": 0.38,
+    "plenumArea": 3,
+    "ductM": 0.7,
+    "ductArea": 1.5,
+    "plateResistance": 0.1,
+    "tipHz": 1400,
+    "radiationKneeHz": 900,
+    "gain": 9
+   }
   },
   "cold-air": {
    "label": "Open cone filter",
@@ -2795,7 +2922,17 @@
    "roarHz": 1150,
    "roarQ": 1.0,
    "gain": 0.65,
-   "rasp": 0.3
+   "rasp": 0.3,
+   "manifold": {
+    "runnerM": 0.32,
+    "plenumArea": 3,
+    "ductM": 0.45,
+    "ductArea": 2,
+    "plateResistance": 0.1,
+    "tipHz": 1700,
+    "radiationKneeHz": 1100,
+    "gain": 9
+   }
   },
   "itb": {
    "label": "Individual throttle bodies",
@@ -2804,7 +2941,17 @@
    "roarHz": 1300,
    "roarQ": 0.8,
    "gain": 1.0,
-   "rasp": 0.35
+   "rasp": 0.35,
+   "manifold": {
+    "runnerM": 0.22,
+    "plenumArea": 6,
+    "ductM": 0.25,
+    "ductArea": 3.5,
+    "plateResistance": 0.05,
+    "tipHz": 2000,
+    "radiationKneeHz": 1300,
+    "gain": 6.5
+   }
   }
  },
  "superchargers": {
@@ -2989,6 +3136,33 @@
     [
      0,
      "start"
+    ]
+   ]
+  },
+  "flyby": {
+   "label": "Drive past you at full throttle",
+   "seconds": 14,
+   "mode": "drive",
+   "perspective": "roadside",
+   "events": [
+    [
+     0,
+     "start"
+    ],
+    [
+     1.5,
+     "throttle",
+     1
+    ],
+    [
+     7.0,
+     "place",
+     -150
+    ],
+    [
+     13.0,
+     "throttle",
+     0
     ]
    ]
   }

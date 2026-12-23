@@ -88,14 +88,16 @@ live site also shows the cars as Gran Turismo 7 or GT6 draws them, where either 
 - **Loud the way an engine is loud:** each exhaust and intake pulse carries one cylinder's
   charge, so as the pulses shorten with revs they get stronger, and an engine grows about
   18 dB from idle to full throttle near the limit, not just more frequent.
-- **Exhaust, intake and the rest:** a muffler chamber and a waveguide tailpipe, airbox
-  resonance and induction roar, valve clicks, diesel clatter, turbo whistle and blow-off,
-  Roots, twin-screw and centrifugal supercharger whine, a starter motor, overrun pops (their
-  own mixer channel), a cold start with fast idle, and propellers for the aircraft engines.
+- **Exhaust, intake and the rest:** a muffler chamber and a waveguide tailpipe, pressure
+  waves running both ways through the intake runners, plenum, throttle and inlet, valve clicks, diesel clatter, turbo whistle, blow-off or
+  compressor-surge flutter,
+  Roots, twin-screw and centrifugal supercharger whine, a starter motor, overrun pops that
+  need unburnt fuel and a hot exhaust (their own mixer channel), a cold start with fast idle, and propellers for the aircraft engines.
 - **Drive it:** a clutch that slips or locks, a gearbox and final drive, the car's mass, drag,
   rolling resistance and brakes, with full traction (no wheelspin is simulated). Manual (clutch, synchro,
   clunk), sequential dog box (ignition-cut flat shifts) and dual-clutch gearboxes, with
-  helical or straight-cut gear whine, rattle, shifter clicks, driveline shunt, road and wind.
+  helical or straight-cut gear whine, rattle, shifter clicks, road and wind.
+  The shafts twist and have play, so a snapped throttle clunks and rocks the car.
 - **Racing-style automatic shifting** (up at the limiter, down the moment the lower gear
   fits under the redline, rev-matched) or shift by hand; over-revving downshifts are refused.
 - **70 real presets** with each engine's torque curve calibrated to its published peak
@@ -103,7 +105,8 @@ live site also shows the cars as Gran Turismo 7 or GT6 draws them, where either 
   (a render of the preset's own 3D engine; on the live site, the car as Gran Turismo 7 or,
   for cars only it has, GT6 draws it), with category tabs and search.
 - **Listening positions:** behind the car, at the intake, in the engine bay (fitted to
-  recordings of a real BMW S65), the driver's seat, or the dry model. Under load, all four
+  recordings of a real BMW S65), the driver's seat, the dry model, or the
+  **roadside**, where the car drives past with Doppler shift. Under load, the first four
   were checked against the engine recordings in Gran Turismo 5, 6 and 7 (22 presets):
   cylinder-to-cylinder differences that grow with load, combustion noise from the block in
   the engine bay, and a supercharger whine heard mostly at the intake all came from that
@@ -181,7 +184,9 @@ wind. (The engine's **Overrun pops** setting decides how often it pops; the mixe
 loud.)
 
 **Listening position** chooses what reaches you: behind the car, in front at the intake, in
-the open engine bay, in the driver's seat, or the synthesizer's dry output. The page marks
+the open engine bay, in the driver's seat, at the roadside, or the synthesizer's dry output. At
+the **roadside** the car passes you again and again in Drive, passes at a steady 120 km/h (300 for
+aircraft) on the dyno, and is parked beside you in Free rev. The page marks
 which positions are measured and which are estimated.
 
 ### Recording a WAV
@@ -211,7 +216,8 @@ npx wrangler@4 deploy
 draws the 3D cutaway engine with three.js (vendored in `lib/three/`), and `img/presets/` holds
 each preset's picture, a render of that engine; `engine-worklet.js` runs the synthesizer in an
 AudioWorklet. The synthesizer (`engine-dsp.js`), the drivetrain
-(`drivetrain.js`) and the shared filters (`dsp-util.js`) are plain JavaScript, so they also
+(`drivetrain.js`), the intake (`intake-manifold.js`), the flutter (`compressor-surge.js`), the
+drive-past (`flyby.js`) and the shared filters (`dsp-util.js`) are plain JavaScript, so they also
 render offline and run under Node in the tests. All engine, vehicle and preset data is in
 `engine-data.json`; the real-vehicle presets are generated from the sourced research in
 `research/` by `scripts/build-real-presets.py`.

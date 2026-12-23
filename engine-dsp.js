@@ -8,14 +8,19 @@
 //   -> streams merge per the exhaust routing (single collector, X-pipe, true dual)
 //   -> turbine damping, catalyst, muffler chamber resonance, tailpipe waveguide
 //      (open-end reflection), muffler low-pass, tailpipe radiation
-//   + intake pulses through the airbox (Helmholtz) + induction roar
+//   + intake: at the inlet, two-way waves through runners, plenum and duct (intake-manifold.js);
+//     in the engine bay and cabin, pulses through the airbox (Helmholtz) + induction roar
 //   + valvetrain clicks, diesel clatter, turbo whistle and blow-off, supercharger whine,
 //     starter motor.
+//   -> the listening position, or for the roadside a drive past (flyby.js)
 // Engine physics (rpm, throttle plate, idle control, limiter, fuel cut, boost, gears)
 // update once per render block.
 
 import { TAU, clamp, smoothstep, Rng, Biquad, OnePole, DelayLine, steadyBoostWOT, frictionAt, loadNAAt } from "./dsp-util.js";
 import { Drivetrain } from "./drivetrain.js";
+import { IntakeManifold } from "./intake-manifold.js";
+import { CompressorSurge } from "./compressor-surge.js";
+import { FlyBy } from "./flyby.js";
 
 const MAX_PULSES = 160;
 const EXHAUST_GAIN = 1.0;
@@ -80,7 +85,7 @@ export class EngineDSP {
     this.hissBP = new Biquad(); this.bovBP = new Biquad(); this.bovHP = new Biquad();
     this.scNoise = new Biquad(); this.outDC = [new Biquad(), new Biquad()];
     this.nzLP = new Biquad(); this.roarLP = new Biquad();
-    this.whPh = 0; this.scPh = 0; this.stPh = 0; this.flPh = 0;
+    this.whPh = 0; this.scPh = 0; this.stPh = 0;
     // Listener perspective: ground reflection, octave EQ, small reverb (per channel).
     this.eq = [[], []];
     for (let ch = 0; ch < 2; ch++) for (let b = 0; b < EQ_CENTERS.length; b++) this.eq[ch].push(new Biquad());
@@ -91,6 +96,12 @@ export class EngineDSP {
 
     this.script = null; this.scriptIdx = 0;
     this.dt = new Drivetrain(sampleRate, this.rng);
+    this.manifold = new IntakeManifold(sampleRate);
+    this.surge = new CompressorSurge(sampleRate);
+    this.fly = new FlyBy(sampleRate);
+    // Afterfire: how hot the exhaust is, fuel left on the intake walls, unburnt fuel in each pipe,
+    // and whether a pop has just left a flame burning there.
+    this.heat = 0.4; this.film = 0; this.pipeFuel = [0, 0]; this.lit = [0, 0];
   }
 
   // ---- control -------------------------------------------------------------------
@@ -126,16 +137,16 @@ export class EngineDSP {
     this.cfg = cfg;
     const cyc = cfg.cycle;
     const ev = [];
-    for (const e of cfg.events) {
+    cfg.events.forEach((e, idx) => {
       ev.push({ kind: EXH, angle: e.angle % cyc, cyl: e.cyl, bank: e.bank, delay: Math.round(e.delaySec * sr), trim: e.trim, uAmp: e.uAmp ?? 0, uTime: e.uTime ?? 0 });
-      ev.push({ kind: INTAKE, angle: (e.angle + cfg.intakeFrac * cyc) % cyc, cyl: e.cyl, bank: e.bank, delay: 0, trim: e.trim, uAmp: e.uAmp ?? 0, uTime: e.uTime ?? 0 });
+      ev.push({ kind: INTAKE, angle: (e.angle + cfg.intakeFrac * cyc) % cyc, cyl: e.cyl, bank: e.bank, delay: 0, trim: e.trim, uAmp: e.uAmp ?? 0, uTime: e.uTime ?? 0, idx });
       if (cfg.valves) {
         // Valve seating clicks: exhaust valve closes, then intake valve closes (385 and 590
         // degrees after firing in a four-stroke's 720).
         ev.push({ kind: CLICK, angle: (e.angle + 0.535 * cyc) % cyc, cyl: e.cyl, bank: e.bank, delay: 0, trim: 1 });
         ev.push({ kind: CLICK, angle: (e.angle + 0.82 * cyc) % cyc, cyl: e.cyl, bank: e.bank, delay: 0, trim: 0.8 });
       }
-    }
+    });
     ev.sort((a, b) => a.angle - b.angle);
     this.ev = ev;
     this.gap = ev.map((e, i) => {
@@ -181,6 +192,10 @@ export class EngineDSP {
     this.helm.set("bp", I.helmHz, I.helmQ, sr);
     this.roar.set("bp", I.roarHz, I.roarQ, sr);
     this.raspHP.set("hp", 1600, 0.7, sr);
+    // A new manifold only when its shape changes: dragging a mixer slider must not silence it.
+    const manKey = cfg.manifold ? JSON.stringify(cfg.manifold) : "";
+    if (cfg.manifold && manKey !== this.manKey) this.manifold.configure(cfg.manifold);
+    this.manKey = manKey;
     const VC = cfg.valveClicks || { centreHz: 3900, q: 1.6, level: 1 };
     this.clickBP.set("bp", VC.centreHz, VC.q, sr);
     this.clatterHP.set("hp", 2800, 0.8, sr);
@@ -190,6 +205,7 @@ export class EngineDSP {
     this.bovHP.set("hp", cfg.bov === "recirculating" ? 500 : 900, 0.7, sr);
     this.outDC[0].set("hp", 18, 0.707, sr); this.outDC[1].set("hp", 18, 0.707, sr);
     const V = cfg.perspective;
+    if (V.flyby) this.fly.configure(V.flyby);
     for (let ch = 0; ch < 2; ch++) EQ_CENTERS.forEach((fc, b) => this.eq[ch][b].set("peak", fc, 1.41, sr, V.eqDb[b] || 0));
     this.groundD = Math.max(1, V.ground.delayMs / 1000 * sr);
     for (const line of this.fdn) {
@@ -270,6 +286,11 @@ export class EngineDSP {
     this.updateBoost(dt, x, te, combust);
     const load = loadNA * (1 + this.boost);
     this.te = te; this.load = load;
+    const A = c.afterfire;
+    const hot = this.state === "running" ? A.idleHeat + (1 - A.idleHeat) * (combust ? clamp(1.3 * load * x, 0, 1) : 0) : 0;
+    this.heat += (hot - this.heat) * (1 - Math.exp(-dt / (hot > this.heat ? A.heatUpSec : A.heatDownSec)));
+    if (combust) this.film = Math.min(1, load); else this.film *= Math.exp(-dt / A.filmSec);
+    for (let b = 0; b < 2; b++) { this.pipeFuel[b] *= Math.exp(-dt / A.fuelLeakSec); this.lit[b] *= Math.exp(-dt / A.litSec); }
 
     const T = combust ? load * this.torqueShape(x) : 0;
     let F = frictionAt(x, te);
@@ -317,7 +338,8 @@ export class EngineDSP {
       this.bovKind = c.bov;
       if (this.boost > 0.25 * c.maxBoost && this.thr > 0.45) this.bovArmed = Math.max(this.bovArmed, this.boost / c.maxBoost);
       if (this.bovArmed > 0 && this.thr < 0.22) {
-        this.bovT = 0; this.bovStrength = this.bovArmed * (0.4 + 0.6 * this.omega); this.bovArmed = 0;
+        this.bovStrength = this.bovArmed * (0.4 + 0.6 * this.omega); this.bovArmed = 0;
+        if (c.bov === "none") this.surge.start(this.bovStrength); else this.bovT = 0;
       }
     } else if (c.aspiration === "supercharger") {
       const bypass = smoothstep(0.12, 0.65, te);
@@ -434,18 +456,7 @@ export class EngineDSP {
       const noise = c.exhaust.rasp * (0.01 + 0.99 * loadN * loadN) * (0.3 + 0.7 * Math.min(x, 1)) + portRasp;
       this.spawn(EXH, e.bank, delay, amp, rise, d1, d2, portRasp ? 0.15 : 0.25, noise);
 
-      // Afterfire: unburnt fuel lighting off in a hot exhaust during fuel cut.
-      // An ignition-cut shift (sequential, dual-clutch) crackles the same way.
-      // Its level is its own mixer channel (mix.pops), applied here because the pops travel the
-      // exhaust path with everything else; the Exhaust channel still scales them on top.
-      const popMix = c.mix.pops ?? 0.1;
-      if (!this.combust && this.fuelOn && (this.dfco || this.limiterCut || this.ignCut) && c.pops > 0 &&
-          rng.unit() < c.pops * (this.dfco ? 0.3 : this.ignCut ? 0.5 : 0.18) * clamp(x * 1.6, 0, 1)) {
-        const dly = e.delay + Math.round((0.003 + 0.03 * rng.unit()) * this.sr);
-        const pamp = popMix * (0.5 + 0.9 * rng.unit()) * 1.6 * Math.sqrt(c.pops) * Math.pow(c.cylVol / 0.5, 0.25);
-        const bank = rng.unit() < 0.5 ? 0 : 1;   // drawn either way, so the mixer never shifts the random sequence
-        if (popMix > 0) this.spawn(EXH, bank, dly, pamp, 0.00005, 0.0013, 0.004, 0.12, 1.7);
-      }
+      if (c.pops > 0) this.afterfire(e, x);
       const BN = c.blockNoise;
       if (BN && this.combust) {
         const bAmp = BN.level * Math.pow(loadN, BN.loadExp) * this.speedGain(x) * c.cylScale * spin;
@@ -466,11 +477,37 @@ export class EngineDSP {
         amp *= Math.max(0.1, 1 + k * uw.amp * e.uAmp);
         delay = Math.round(0.5 * (1 + e.uTime) * k * uw.timing * Trev * (c.cycle / 360) / c.events.length * this.sr);
       }
-      this.spawn(INTAKE, 0, delay, amp, 0.0004, dIn, 0, 0, c.intake.rasp + 0.15);
+      this.spawn(INTAKE, e.idx, delay, amp, 0.0004, dIn, 0, 0, c.intake.rasp + 0.15);
     } else if (e.kind === CLICK) {
       const amp = 0.05 * Math.pow(clamp(x, 0.02, 1.1), c.valveClicks?.speedExp ?? c.pulseFlow?.rpmExp ?? 1) * (0.8 + 0.4 * rng.unit()) * e.trim * spin;
       this.spawn(CLICK, 0, 0, amp, 0.00002, 0.00045, 0, 0, 1);
     }
+  }
+
+  // Pops and bangs: a cylinder that misses its spark sends fuel into the hot exhaust, where it
+  // collects until it lights. physics.afterfire explains the numbers.
+  // Their level is their own mixer channel (mix.pops), applied here because the pops travel the
+  // exhaust path with everything else; the Exhaust channel still scales them on top. Random
+  // numbers are drawn whatever the level, so the mixer never shifts the sequence.
+  afterfire(e, x) {
+    const c = this.cfg, A = c.afterfire, rng = this.rng, b = e.bank ? 1 : 0;
+    if (this.combust || !this.fuelOn) return;
+    const add = this.ignCut ? A.ignCutPerFiring : this.limiterCut ? A.limiterPerFiring : this.dfco ? A.filmPerFiring * this.film : 0;
+    this.pipeFuel[b] = Math.min(A.fuelMax, this.pipeFuel[b] + add);
+    const fuel = Math.min(1, this.pipeFuel[b] / A.fuelRef);
+    const chance = c.pops * smoothstep(A.heatFrom, A.heatFull, this.heat) * fuel * (A.baseChance + A.litChance * this.lit[b]) * clamp(x * 1.6, 0, 1);
+    if (rng.unit() >= chance) return;
+    const n = 1 + Math.min(A.maxCracks - 1, Math.floor(A.maxCracks * fuel * rng.unit()));
+    const size = (0.4 + 0.6 * fuel) * (0.5 + 0.9 * rng.unit());
+    const level = (c.mix.pops ?? 0.1) * size * 1.6 * Math.sqrt(c.pops) * Math.pow(c.cylVol / 0.5, 0.25) / Math.sqrt(n);
+    let t = 0.003 + 0.01 * rng.unit();
+    for (let i = 0; i < n; i++) {
+      const amp = level * (i ? 0.5 + 0.5 * rng.unit() : 1), decay = 0.0009 + 0.0009 * rng.unit();
+      if (level > 0) this.spawn(EXH, b, e.delay + Math.round(t * this.sr), amp, 0.00005, decay, 3 * decay, 0.12, 1.7);
+      t += (A.spreadMs[0] + (A.spreadMs[1] - A.spreadMs[0]) * rng.unit()) / 1000;
+    }
+    this.pipeFuel[b] *= 1 - A.burnt;
+    this.lit[b] = 1;
   }
 
   runScript() {
@@ -484,6 +521,7 @@ export class EngineDSP {
       else if (kind === "hold") { this.sweep = null; this.holdRpm = a * this.cfg.redline; }
       else if (kind === "sweep") this.sweep = { from: a, to: b, dur: d, t0: this.time };
       else if (kind === "brake") this.brake = a;
+      else if (kind === "place") this.fly.place(a);   // roadside: metres before (-) or past the listener
       else if (kind === "upshift") this.dt.request("up");
       else if (kind === "downshift") this.dt.request("down");
     }
@@ -544,8 +582,11 @@ export class EngineDSP {
     const ripBase = this.state === "cranking" && !this.combust ? 0.3 : 0.05 * clamp(Math.pow(c.idleRpm / Math.max(rpm1, 1), 2), 0, 1);
     const toRad = Math.PI / 180;
     const harm = c.sc ? c.sc.harmonics : null;
-    const bovTau = c.bov === "recirculating" ? 0.22 : c.bov === "none" ? 0.55 : 0.3;
-    const bovLvl = c.bov === "recirculating" ? 0.25 : c.bov === "none" ? 0.6 : 0.9;
+    const man = c.manifold && V.intakePath === "inlet" ? this.manifold : null;
+    const fly = V.flyby ? this.fly : null;
+    if (fly) { const drv0 = this.mode === "drive"; fly.block(drv0 ? this.dt.v : V.flyby.passMs, drv0 || (this.mode === "dyno" && V.flyby.passMs > 0), dt); }
+    const bovTau = c.bov === "recirculating" ? 0.22 : 0.3;
+    const bovLvl = c.bov === "recirculating" ? 0.25 : 0.9;
     const bovDecay = Math.exp(-1 / (bovTau * sr)), bovAtk = Math.exp(-1 / (0.008 * sr));
 
     for (let i = 0; i < n; i++) {
@@ -577,7 +618,10 @@ export class EngineDSP {
         // Exhaust pulses rise in two smooth stages ((1-r)^2): at idle this rolls the harmonics
         // off at the real engine's ~27 dB/octave; at full throttle the rise is too short to matter.
         if (kind === EXH) { const on = (1 - r) * (1 - r); v = this.pAmp[k] * on * (d1 * (1 + this.pNoise[k] * nz) + this.pTail[k] * d2); }
-        else if (kind === INTAKE) v = this.pAmp[k] * (1 - r) * (d1 * (1 + this.pNoise[k] * nz) + this.pTail[k] * d2);
+        else if (kind === INTAKE) {
+          v = this.pAmp[k] * (1 - r) * (d1 * (1 + this.pNoise[k] * nz) + this.pTail[k] * d2);
+          if (man) { const j = this.pBank[k]; man.u[j] += v; man.open[j] = Math.max(man.open[j], (1 - r) * d1); }
+        }
         else v = this.pAmp[k] * (1 - r) * d1 * rng.uni();
         this.pR[k] = r * this.pRc[k]; this.pD1[k] = d1 * this.pD1c[k]; this.pD2[k] = d2 * this.pD2c[k];
         if (d1 < 1e-4 && d2 < 1e-4) this.pAct[k] = 0;
@@ -597,8 +641,9 @@ export class EngineDSP {
       const y1 = single ? y0 : this.pipe(this.ex[1], s1, turbo, X);
 
       // Intake: pulses plus roar through the airbox and filter resonances.
-      const inX = inS + roarAmp * this.roarLP.run(rng.uni());
-      const intake = (this.helm.run(inX) * 1.6 + this.roar.run(inX) * 1.2 + this.raspHP.run(inX) * c.intake.rasp * 0.7) * c.intake.gain;
+      const roarN = roarAmp * this.roarLP.run(rng.uni());
+      const inX = inS + roarN;
+      const intake = man ? man.run(this.te, roarN * man.m.roar) * man.m.gain * c.intake.gain : (this.helm.run(inX) * 1.6 + this.roar.run(inX) * 1.2 + this.raspHP.run(inX) * c.intake.rasp * 0.7) * c.intake.gain;
 
       // Mechanical: valvetrain clicks, diesel clatter, rotating hum.
       const th = this.phi * toRad;
@@ -616,13 +661,10 @@ export class EngineDSP {
         if (this.bovT < 3) {
           const t = this.bovT; this.bovT += 1 / sr;
           const env = this.bovStrength * bovLvl * (1 - Math.pow(bovAtk, t * sr)) * Math.pow(bovDecay, t * sr);
-          let s = this.bovHP.run(this.bovBP.run(rng.uni()));
-          if (c.bov === "none") { // compressor surge flutter
-            this.flPh += (13 + 8 * env) / sr; if (this.flPh > 1) this.flPh -= 1;
-            s *= this.flPh < 0.45 ? 1 : 0.12;
-          }
-          ind += env * s;
+          ind += env * this.bovHP.run(this.bovBP.run(rng.uni()));
         }
+        const sg = this.surge.run(this.omega, this.te, c.turboSize, c.surge); // no valve: flutter
+        if (sg > 0) ind += sg * this.bovHP.run(this.bovBP.run(rng.uni()));
       }
       if (prAmp > 0 && prF > 1) {
         this.prPh = ((this.prPh || 0) + prF / sr) % 1;
@@ -652,6 +694,7 @@ export class EngineDSP {
       const center = intake * gI + mech * gM + block * gBlk + ind * gInd + blow * gBlow + st + drv.outGear * gGb + drv.outRoad * gRd;
       const mid = (y0 + y1) * 0.5 * gE, side = (y0 - y1) * 0.5 * gE * w;
       let L = mid + side + center, Rr = mid - side + center;
+      if (fly) { fly.tick(mid, center); L = fly.L; Rr = fly.R; }
       // Ground reflection: the same sound arriving again a few milliseconds later.
       const gl = this.groundDL[0], gr = this.groundDL[1];
       gl.write(L); gr.write(Rr);
@@ -698,7 +741,7 @@ export class EngineDSP {
       type: "state", time: this.time, rpm: this.rpm, throttle: this.thrTarget, te: this.te, load: this.load,
       boost: this.boost, omega: this.omega, mode: this.mode, ...this.dt.snapshot(),
       state: this.state, limiter: this.limiterCut, dfco: this.dfco, phi: this.phi, fired,
-      holdRpm: this.holdRpm,
+      holdRpm: this.holdRpm, passM: this.cfg?.perspective.flyby ? this.fly.s : null, heat: this.heat,
     };
   }
 }

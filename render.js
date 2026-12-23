@@ -7,7 +7,8 @@ export function renderScenario(data, settings, scenarioId, sampleRate = 48000, {
   const sc = data.scenarios[scenarioId];
   if (!sc) throw new Error(`Unknown scenario ${scenarioId}`);
   const dsp = new EngineDSP(sampleRate, seed);
-  dsp.setConfig(buildConfig(data, settings));
+  // A scenario can need its own listening position (a fly-by is heard from the roadside).
+  dsp.setConfig(buildConfig(data, sc.perspective ? { ...settings, perspective: sc.perspective } : settings));
   if (sc.mode) dsp.setMode(sc.mode);
   dsp.setScript(sc.events);
   const total = Math.round(sc.seconds * sampleRate);
